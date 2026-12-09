@@ -3,7 +3,24 @@
 一个以「深度游」为调性的旅行 AI，从最朴素的对话开始，逐个版本加能力。
 定位是学习项目：每一版只加一个工程概念，代码保持能一口气读完。
 
-## 当前进度：v0.6 长期记忆
+## 当前进度：v0.7 remember 工具
+
+**v0.7 已完成**：模型自己判断该记什么，调用 `remember` 写进档案，不再靠手工填 `profile.json`。
+
+- 工具从 4 个变 5 个：`get_spot_detail` / `list_spots` / `estimate_budget` / `search_spots` / `remember`
+- `remember(key, value)` 在 `user_profile.py`：白名单校验（复用 `LABELS` 的键）→ 类型归一化 → `load` → 改 → `save`
+- 写入类工具必须服务端再校验一遍：`key` 用 `enum` 钉死，函数里还要查白名单，**不信任模型给的参数**
+- 验收方式：清空档案 → 说「我叫老王，两个人，准备去重庆，玩三天」→ **换一个全新的 history** 再问，四项全对
+
+**这一版挖出的三个坑（面试可讲）**
+
+1. **`TOOLS` 和 `TOOL_MAP` 是两张表，漏一张就是静默失效**。`search_spots` 从 v0.4 起只注册进了 `TOOL_MAP`、忘了写进 `TOOLS`，模型根本不知道有这个工具，所以一次都没调用过——不报错、不崩，只是这个能力等于不存在。`TOOL_MAP` 决定「能不能执行」，`TOOLS` 决定「模型知不知道」。
+2. **写入工具必须做数据归一化**。模型第一次给的是 `cities: "重庆"`（字符串）和 `days: "三日"`（中文数字），和 v0.6 手写的 `["成都"]`、`5` 类型不一致，下游一算预算就炸。解法不是骂模型，是在 `remember` 里统一：`cities` 拆成列表，数字字段 `int()` 转，转不了就原样存**不抛异常**（工具里抛异常整轮对话就断了）。
+3. **相对路径依赖启动目录**。`PROFILE_PATH = "data/profile.json"` 在项目根跑没问题，换个工作目录 `load()` 就静默返回 `{}`，看起来像"记忆坏了"。改成 `Path(__file__).parent / "data" / "profile.json"`。
+
+**设计取舍**：现在模型既能读也能写档案，下一步该补的是**可回滚**——记住之后用户说"记错了"，目前只能手工改文件。
+
+## 上一版：v0.6 长期记忆
 
 **v0.6 已完成**：稳定事实（姓名、人数、城市）单独存 `data/profile.json`，每轮拼进 system，不再随滑动窗口丢失。
 
@@ -18,7 +35,7 @@
 
 **设计取舍**：profile 目前是手工填的，还没让模型自己决定该记什么。下一步给个 `remember(key, value)` 工具，让它自己落盘。
 
-## 上一版：v0.5 Streamlit 界面
+## 历史版本：v0.5 Streamlit 界面
 
 **v0.5 已完成**：把 `agent.run()` 包成网页聊天窗，浏览器里直接能用。
 
@@ -34,7 +51,7 @@
 1. `st.title=("深度游 AI")` 是**赋值**不是调用，页面什么都不显示 —— 少了调用括号，`st.title` 这个函数被覆盖成字符串。
 2. Streamlit 每次交互都把脚本从头重跑一遍，普通变量每轮清零。历史不放 `st.session_state`，就变成「每说一句都失忆」。
 
-## 历史版本：v0.4 function calling
+## 早期：v0.4 function calling
 
 **v0.4 已完成**：模型自己决定「查景点 / 列景点 / 算预算 / 查资料」，代码只负责执行和回填。
 
@@ -83,7 +100,8 @@
 ```
 deep-travel-ai/
 ├── ui.py            v0.5 网页入口：session_state 存历史，只调 run()
-├── user_profile.py  v0.6 长期记忆：load / save / build_system
+├── user_profile.py  v0.6~v0.7 长期记忆：load / save / build_system / remember
+├── test_remember.py v0.7 验收脚本：清空档案 → 说一句 → 换新会话追问
 ├── agent.py         v0.4 唯一入口：TOOLS / TOOL_MAP / trim / run，底部五轮自测
 ├── tools.py         工具层：三个纯函数 + 模块级 SPOTS
 ├── rag.py           检索层：建向量库、查询 top-k、MAX_DISTANCE 阈值
@@ -112,6 +130,7 @@ deep-travel-ai/
 ```powershell
 cd C:\Users\31054\Doubao\chats\2026-12-07\new-chat\deep-travel-ai
 .\.venv\Scripts\python.exe agent.py     # v0.4 五轮自测
+.\.venv\Scripts\python.exe test_remember.py   # v0.7 记忆验收（会清空 profile.json）
 .\.venv\Scripts\python.exe main.py      # v0.3 流式对话（/reset、/usage、exit）
 .\.venv\Scripts\python.exe -m streamlit run ui.py   # v0.5 网页界面，开 http://localhost:8501
 ```
@@ -133,7 +152,7 @@ PyCharm 注意：本机 `.venv` 是 Python 3.13 建的，PyCharm 2022.2.1 选不
 
 ## 已知局限（下次面试可主动说）
 
-- 长期记忆靠手填 profile，还没有「让模型自己决定记什么」的机制，所以第一次对话不会自动建档。
+- 记忆是单向的：模型能记也能改，但用户说"记错了"时没有回滚/删除工具，只能手工改文件。
 - 裁剪只解决「最近在聊什么」，不解决「这个人是谁」；摘要压缩是另一条路。
 - 工具越多，模型选错的概率越高；description 写得含糊，它就会调错工具或填错参数。
 - RAG 变成工具后，prompt 层的硬约束变软，还有幻觉空间。
@@ -148,4 +167,5 @@ PyCharm 注意：本机 `.venv` 是 Python 3.13 建的，PyCharm 2022.2.1 选不
 | v0.4 | function calling 四工具 | 工具定义、参数校验、工具调用循环、编排分层 |
 | v0.5 | Streamlit 演示 | session_state、脚本重跑模型、前后端串起来 | ✅ 已完成 |
 | v0.6 | 长期记忆 profile | 短期窗口 vs 持久事实、profile 注入位置 | ✅ 已完成 |
-| v0.7 | remember 工具 + 摘要压缩 | 让模型自己写档、长对话压缩成段 | |
+| v0.7 | remember 写入工具 | 只读工具 vs 写入工具、服务端二次校验、数据归一化 | ✅ 已完成 |
+| v0.8 | 摘要压缩 + 评测 | 长对话压成摘要、怎么量化「答得好不好」 | |

@@ -6,7 +6,7 @@ from persona import SYSTEM_PROMPT
 from config import MODEL, get_client
 from rag import MAX_DISTANCE, search
 from tools import get_spot_detail, list_spots, estimate_budget
-from user_profile import load, build_system
+from user_profile import load, build_system, remember
 client = get_client()      # 模块级，只建一次
 
 TOOLS = [
@@ -67,6 +67,46 @@ TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_spots",
+            "description": "在景点资料库里做语义检索，查开放时间、玩法提示、注意事项这类细节。用户问某地有什么好吃好玩、某类地方什么时候去人少、某个景点怎么玩时调用。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "检索用的自然语言问题，例如 成都早上人少的地方",
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "remember",
+            "description": "当用户主动说出自己的姓名、同行人数、想去的城市、游玩天数这类稳定信息时调用，把信息保存下来。临时性问题（今天天气、某景点几点开门）不要调用。同名信息再次出现时直接覆盖。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "key": {
+                        "type": "string",
+                        "description": "要记的字段",
+                        "enum": ["name", "people", "cities", "days"],
+                    },
+                    "value": {
+                        "type": "string",
+                        "description": "字段的值。数字请用阿拉伯数字，例如 自己猜、2、重庆、3",
+                    },
+                },
+                "required": ["key", "value"],
+            },
+        },
+    },
+
 ]
 def search_spots(query:str) ->str:
     hits=search(query,k=3)
@@ -81,6 +121,7 @@ TOOL_MAP = {
     "list_spots": list_spots,
     "estimate_budget": estimate_budget,
     "search_spots":search_spots,
+    "remember": remember,
 }
 def trim(messages:list[dict],keep_rounds: int = 3) ->None:
     user_index=[i for i,m in enumerate(messages) if m["role"]=="user"]
@@ -140,3 +181,5 @@ if __name__ == "__main__":
         print(f"\n>>> 第{i}轮: {q}")
         print(run(q, history))
         print(f"--- 历史条数: {len(history)}")     # 期望 3 → 7 → 11 → 13 → 11，触顶后回落
+
+
