@@ -3,7 +3,22 @@
 一个以「深度游」为调性的旅行 AI，从最朴素的对话开始，逐个版本加能力。
 定位是学习项目：每一版只加一个工程概念，代码保持能一口气读完。
 
-## 当前进度：v0.5 Streamlit 界面
+## 当前进度：v0.6 长期记忆
+
+**v0.6 已完成**：稳定事实（姓名、人数、城市）单独存 `data/profile.json`，每轮拼进 system，不再随滑动窗口丢失。
+
+- `user_profile.py` 三个函数：`load()` 读不到或 JSON 坏了都返回 `{}`、`save()` 保中文、`build_system()` 拼档案
+- `run()` 里只加一行：`messages[0]["content"] = build_system(SYSTEM_PROMPT, load())`，放在 `trim` 之后
+- 实测五轮：第 5 轮问「我叫什么」，能直接答出「自己猜」，而 v0.5 时它反问「你还没告诉过我」
+
+**这一版踩的两个坑（面试可讲）**
+
+1. **`json.load` 和 `json.loads` 是两回事**。`load(f)` 读文件对象，`loads(s)` 读字符串。写成 `json.loads(f)` 直接 `TypeError`。同理 `json.dump(obj, f)` 对 `json.dumps(obj)`。
+2. **档案放 system 末尾，模型不认**。第一版把「已知信息：姓名：「自己猜」」拼在人设最后，模型五轮后照样说“你没告诉过我”。原因：对话历史里从没出现过这个名字，模型把末尾这行当成系统自行猜测。改成放在 system **最前面**，并写明「此前亲口提供、由程序记录、优先级高于对话历史、不要反问」，立刻生效。**persistent 事实的位置和措辞，比事实本身更影响召回。**
+
+**设计取舍**：profile 目前是手工填的，还没让模型自己决定该记什么。下一步给个 `remember(key, value)` 工具，让它自己落盘。
+
+## 上一版：v0.5 Streamlit 界面
 
 **v0.5 已完成**：把 `agent.run()` 包成网页聊天窗，浏览器里直接能用。
 
@@ -19,7 +34,7 @@
 1. `st.title=("深度游 AI")` 是**赋值**不是调用，页面什么都不显示 —— 少了调用括号，`st.title` 这个函数被覆盖成字符串。
 2. Streamlit 每次交互都把脚本从头重跑一遍，普通变量每轮清零。历史不放 `st.session_state`，就变成「每说一句都失忆」。
 
-## 上一版：v0.4 function calling
+## 历史版本：v0.4 function calling
 
 **v0.4 已完成**：模型自己决定「查景点 / 列景点 / 算预算 / 查资料」，代码只负责执行和回填。
 
@@ -68,6 +83,7 @@
 ```
 deep-travel-ai/
 ├── ui.py            v0.5 网页入口：session_state 存历史，只调 run()
+├── user_profile.py  v0.6 长期记忆：load / save / build_system
 ├── agent.py         v0.4 唯一入口：TOOLS / TOOL_MAP / trim / run，底部五轮自测
 ├── tools.py         工具层：三个纯函数 + 模块级 SPOTS
 ├── rag.py           检索层：建向量库、查询 top-k、MAX_DISTANCE 阈值
@@ -78,6 +94,7 @@ deep-travel-ai/
 ├── config.py        读 .env、创建模型客户端
 ├── data/
 │   ├── spots.json   21 条景点/美食数据（自己录的）
+│   ├── profile.json 长期档案（姓名/人数/城市），含个人信息，不进 git
 │   └── chroma/      向量库（自动生成，可删）
 ├── 面试题库.md       边做边攒的问答
 ├── requirements.txt
@@ -116,7 +133,7 @@ PyCharm 注意：本机 `.venv` 是 Python 3.13 建的，PyCharm 2022.2.1 选不
 
 ## 已知局限（下次面试可主动说）
 
-- 没有长期记忆：名字、人数这类稳定事实会随窗口滑出，正确解法是单独存 profile，每轮拼到 system 前。
+- 长期记忆靠手填 profile，还没有「让模型自己决定记什么」的机制，所以第一次对话不会自动建档。
 - 裁剪只解决「最近在聊什么」，不解决「这个人是谁」；摘要压缩是另一条路。
 - 工具越多，模型选错的概率越高；description 写得含糊，它就会调错工具或填错参数。
 - RAG 变成工具后，prompt 层的硬约束变软，还有幻觉空间。
@@ -130,4 +147,5 @@ PyCharm 注意：本机 `.venv` 是 Python 3.13 建的，PyCharm 2022.2.1 选不
 | v0.3 | RAG 景点库 | 文档切分、Embedding、Chroma 检索、距离阈值 |
 | v0.4 | function calling 四工具 | 工具定义、参数校验、工具调用循环、编排分层 |
 | v0.5 | Streamlit 演示 | session_state、脚本重跑模型、前后端串起来 | ✅ 已完成 |
-| v0.6 | 长期记忆 profile | 短期窗口 vs 持久事实、profile 拼进 system | |
+| v0.6 | 长期记忆 profile | 短期窗口 vs 持久事实、profile 注入位置 | ✅ 已完成 |
+| v0.7 | remember 工具 + 摘要压缩 | 让模型自己写档、长对话压缩成段 | |

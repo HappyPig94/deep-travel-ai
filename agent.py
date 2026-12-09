@@ -6,6 +6,7 @@ from persona import SYSTEM_PROMPT
 from config import MODEL, get_client
 from rag import MAX_DISTANCE, search
 from tools import get_spot_detail, list_spots, estimate_budget
+from user_profile import load, build_system
 client = get_client()      # 模块级，只建一次
 
 TOOLS = [
@@ -91,6 +92,7 @@ def trim(messages:list[dict],keep_rounds: int = 3) ->None:
 def run(user_input: str, messages: list[dict]) -> str:
     messages.append({"role": "user", "content": user_input})      # 1. 用户这句话进历史
     trim(messages)
+    messages[0]["content"] = build_system(SYSTEM_PROMPT, load())
     resp = client.chat.completions.create(                        # 2. 第一次请求，带上工具清单
         model=MODEL,                                              #    别写 stream=True
         messages=messages,

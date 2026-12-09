@@ -9,3 +9,4 @@ data/chroma/
 .streamlit/
 *.log
 面试题库.md
+data/profile.json
