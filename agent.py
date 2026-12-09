@@ -1,0 +1,140 @@
+"""v0.4 第二步：把 tools.py 的三个函数交给模型，让它自己决定调哪个。"""
+
+import json
+
+from persona import SYSTEM_PROMPT
+from config import MODEL, get_client
+from rag import MAX_DISTANCE, search
+from tools import get_spot_detail, list_spots, estimate_budget
+client = get_client()      # 模块级，只建一次
+
+TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "get_spot_detail",
+            "description": "查询某个景点的开放时间、门票价格和玩法提示。用户问到具体景点的信息时调用。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "景点名称，例如 武侯祠"}
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_spots",
+            "description": "按城市或类型列出景点名称。用户问某地有哪些景点、有什么美食/自然/人文景点时调用。两个条件都不传则返回全部景点。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "city": {
+                        "type": "string",
+                        "description": "城市名，只支持 成都、重庆、南昌",
+                        "enum": ["成都", "重庆", "南昌"],
+                    },
+                    "type": {
+                        "type": "string",
+                        "description": "景点类型，只支持 人文、美食、自然",
+                        "enum": ["人文", "美食", "自然"],
+                    },
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "estimate_budget",
+            "description": "按天数、人数和消费档位估算旅行总花费（单位：元）。用户问要花多少钱、预算够不够时调用。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "days": {"type": "integer", "description": "旅行天数，正整数"},
+                    "people": {"type": "integer", "description": "人数，正整数"},
+                    "level": {
+                        "type": "string",
+                        "description": "消费档位，穷游最省、舒适最好",
+                        "enum": ["穷游", "常规", "舒适"],
+                    },
+                },
+                "required": ["days", "people", "level"],
+            },
+        },
+    },
+]
+def search_spots(query:str) ->str:
+    hits=search(query,k=3)
+    if not hits or hits[0][2]>MAX_DISTANCE:
+        return "景点库里没用相关资料"
+    return "\n".join(doc for name, doc, dist in hits)
+
+# 模型给的是字符串函数名，执行要真函数，这张表就是桥
+
+TOOL_MAP = {
+    "get_spot_detail": get_spot_detail,
+    "list_spots": list_spots,
+    "estimate_budget": estimate_budget,
+    "search_spots":search_spots,
+}
+def trim(messages:list[dict],keep_rounds: int = 3) ->None:
+    user_index=[i for i,m in enumerate(messages) if m["role"]=="user"]
+    if len(user_index) <= keep_rounds:
+        return
+    start=user_index[-keep_rounds]
+    del messages[1:start]
+
+def run(user_input: str, messages: list[dict]) -> str:
+    messages.append({"role": "user", "content": user_input})      # 1. 用户这句话进历史
+    trim(messages)
+    resp = client.chat.completions.create(                        # 2. 第一次请求，带上工具清单
+        model=MODEL,                                              #    别写 stream=True
+        messages=messages,
+        tools=TOOLS,
+    )
+    msg = resp.choices[0].message                                 # 3. 取出这一轮的回复对象
+
+    if not msg.tool_calls:                                        # 4. 没要工具：它已经在直接回答
+        messages.append({"role": "assistant", "content": msg.content})
+        return msg.content                                        #    提前返回，后面一行都不执行
+
+    messages.append(msg.model_dump())                             # 5. 要工具了：转纯 dict 再放回历史
+
+    for tc in msg.tool_calls:                                     # 6. 可能一次要调好几个，逐个处理
+        name = tc.function.name                                   # 6.1 函数名，字符串
+        args = json.loads(tc.function.arguments or "{}")           # 6.2 参数字符串转 dict，空串兜 {}
+        result = TOOL_MAP[name](**args)                            # 6.3 查表拿真函数，** 把 dict 拆成关键字参数
+        messages.append({                                          # 6.4 结果回填，role 必须是 tool
+            "role": "tool",
+            "tool_call_id": tc.id,                                 #      和这次调用配对，写错直接 400
+            "content": json.dumps(result, ensure_ascii=False),      #      dict 必须转成字符串
+        })
+
+    resp2 = client.chat.completions.create(                        # 7. 再请求一次，让它把工具结果说成人话
+        model=MODEL,
+        messages=messages,
+    )
+    final = resp2.choices[0].message.content                      # 8. 这次一定没有 tool_calls，直接是文本
+    messages.append({"role": "assistant", "content": final})
+    return final
+
+if __name__ == "__main__":
+    # 五轮自测：覆盖 工具调用 / RAG 检索 / 预算计算 / 裁剪后还记得多少
+    history = [{"role": "system", "content": SYSTEM_PROMPT}]
+
+    questions = [
+        "我叫自己猜，准备去成都，一共五个人",
+        "武侯祠几点关门",
+        "成都早上人少的地方有哪些",
+        "五个人去四天，想舒服点要多少钱",
+        "还记得我叫什么、几个人、去哪吗",
+    ]
+
+    for i, q in enumerate(questions, 1):
+        print(f"\n>>> 第{i}轮: {q}")
+        print(run(q, history))
+        print(f"--- 历史条数: {len(history)}")     # 期望 3 → 7 → 11 → 13 → 11，触顶后回落

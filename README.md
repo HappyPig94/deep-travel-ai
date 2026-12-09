@@ -1,0 +1,133 @@
+# 深度游 AI（deep-travel-ai）
+
+一个以「深度游」为调性的旅行 AI，从最朴素的对话开始，逐个版本加能力。
+定位是学习项目：每一版只加一个工程概念，代码保持能一口气读完。
+
+## 当前进度：v0.5 Streamlit 界面
+
+**v0.5 已完成**：把 `agent.run()` 包成网页聊天窗，浏览器里直接能用。
+
+- 入口 `ui.py`，只 import 三样：`streamlit`、`persona.SYSTEM_PROMPT`、`agent.run` —— 完全不碰 `guide.py`
+- 历史放 `st.session_state.history`，用 `if "history" not in st.session_state` 只建一次
+- 渲染时跳过两类条目：`role="tool"`（不是合法聊天角色）、`content` 为 `None` 的 assistant（带 `tool_calls` 的决策记录，没有文字）
+- 调 `run()` 之前**不要**手动 append 用户消息，`run()` 内部第 93 行已经 append，否则一轮会被记成两轮
+- 侧边栏挂历史条数 + 清空按钮（清空后 `st.rerun()`）
+- 实测：网页里 1 → 5 → 9，第四轮 13、第五轮回落 11，`trim` 在 UI 下同样生效
+
+**这一版踩的两个坑**
+
+1. `st.title=("深度游 AI")` 是**赋值**不是调用，页面什么都不显示 —— 少了调用括号，`st.title` 这个函数被覆盖成字符串。
+2. Streamlit 每次交互都把脚本从头重跑一遍，普通变量每轮清零。历史不放 `st.session_state`，就变成「每说一句都失忆」。
+
+## 上一版：v0.4 function calling
+
+**v0.4 已完成**：模型自己决定「查景点 / 列景点 / 算预算 / 查资料」，代码只负责执行和回填。
+
+- 工具层 `tools.py`：三个纯函数，不碰 self、不 print、不调外部服务
+  - `get_spot_detail(name)` → 按名字返回景点 dict，查不到返回 `None`
+  - `list_spots(city, type)` → 两个可选条件筛选，返回景点名列表
+  - `estimate_budget(days, people, level)` → 总价 = 天数 × 人数 × 每日人均（穷游 180 / 常规 380 / 舒适 800）
+- 编排层 `agent.py`：`TOOLS` 描述（字符串）→ `TOOL_MAP`（函数对象）→ `run()` 循环
+- 第四个工具 `search_spots` 把 v0.3 的 RAG 挂成工具，阈值兜底仍在工具内部
+  - 它不放 `tools.py`：这个函数要调 embedding 接口，属于外部服务；`tools.py` 只放本地确定性计算
+- 裁剪搬进 `run()`：按「轮」切，`len(user_index)` 守卫，`del messages[1:start]` 原地生效
+- 实测五轮：历史条数 3 → 7 → 11 → 13 → 11，触顶后回落，不再无限增长
+
+**踩过的三个坑（面试可讲）**
+
+1. `TOOL_MAP` 引用 `search_spots` 时函数还没定义 → `NameError`。模块级字典必须在所有函数定义之后。
+2. `messages.append(msg)` 存的是 SDK 的 `ChatCompletionMessage` 对象，`trim` 里按 `m["role"]` 当字典用 → `not subscriptable`。改成 `msg.model_dump()` 存纯 dict。
+3. 裁剪守卫从「条数」改「轮数」。v0.2 一轮 2 条、v0.4 一轮最多 4 条（user + assistant(tool_calls) + tool + assistant），`len(messages) <= 1 + K*2` 这套判断在工具调用后直接失效，会 IndexError。
+
+**已知取舍**：RAG 从「前置固定步骤」变成「工具」之后，「只能依据资料」的硬约束变软了 —— 实测它会把资料里没有的细节（某家面馆、某点前有旅行团）顺手补进去。主流做法是双保险：工具内部保留距离兜底，返回文本里再附一句「以下资料未提到的内容不要补充」。
+
+**下一步（v0.6）**：长期记忆。名字、人数、城市这类稳定事实单独存 `profile.json`，每轮拼到 system 前面，不再随滑动窗口消失。
+
+## 历史版本
+
+**v0.3.1 已完成**：幻觉控制两道闸。
+- 代码闸：`MAX_DISTANCE = 1.25`（实测标定：相关组最大 1.2030，无关组最小 1.3083），超过直接回兜底话术，不发给模型
+- prompt 闸：「只能依据资料，不得用自身知识补充事实」
+- 补数据后重建：`spots.json` 由 18 条增至 21 条（新增南昌拌粉、瓦罐汤、绳金塔美食街），删 `data/chroma` 重跑 `rag.py`，南昌美食不再误命中八一馆
+
+**v0.3 已完成**：21 条景点数据 → 向量检索 → 拼进对话。
+- 嵌入用智谱 `embedding-3`（2048 维），不用 Chroma 默认的英文模型 MiniLM
+- 库存在 `data/chroma`，`build()` 有 `count() > 0` 守卫，不重复入库
+- 检索结果只在当轮请求里拼装，不写进历史，历史保持干净
+
+**v0.2 已完成**：滑动窗口裁剪，只保留最近 3 轮对话，`system` 恒定在首位。
+- 按「轮」切不按「条」切：先定位所有 `user` 消息，取倒数第 3 个作起点，保证提问与回答成对
+- 稳态：`/history` 稳定在 7~8 条，不再增长
+- 已复现的代价：聊到第 5 轮时，最早那句「我叫什么」被挤出窗口，模型会反问「你还没告诉过我」
+
+**v0.1 已完成**：大模型调用 + 人设约束 + 流式输出 + 多轮上下文 + token 统计。
+实测：输入「成都，两个人，两天，想吃辣」，模型先给安排再反问能不能吃麻，单次约 1350 tokens。
+
+## 目录结构
+
+```
+deep-travel-ai/
+├── ui.py            v0.5 网页入口：session_state 存历史，只调 run()
+├── agent.py         v0.4 唯一入口：TOOLS / TOOL_MAP / trim / run，底部五轮自测
+├── tools.py         工具层：三个纯函数 + 模块级 SPOTS
+├── rag.py           检索层：建向量库、查询 top-k、MAX_DISTANCE 阈值
+├── calibrate.py     阈值标定脚本：算相关组与无关组的距离分布
+├── guide.py         v0.1~v0.3 的对话核心（流式 + RAG + 裁剪），已归档
+├── main.py          v0.3 的命令行入口，只管输入输出
+├── persona.py       导游人设 prompt（产品的差异在这里）
+├── config.py        读 .env、创建模型客户端
+├── data/
+│   ├── spots.json   21 条景点/美食数据（自己录的）
+│   └── chroma/      向量库（自动生成，可删）
+├── 面试题库.md       边做边攒的问答
+├── requirements.txt
+├── .env             密钥（不进 git，已在 .gitignore）
+└── .env.example     模板，给仓库看的
+```
+
+分层原则：`agent`（编排）→ `tools`（本地计算）→ `rag`（检索）→ `config`（外部依赖）。
+`tools.py` 不许 import 任何网络客户端，`agent.py` 负责所有外部调用 —— 这条线划清，加第五个工具时就不会乱。
+
+## 运行方式
+
+终端（PowerShell）：
+
+```powershell
+cd C:\Users\31054\Doubao\chats\2026-12-07\new-chat\deep-travel-ai
+.\.venv\Scripts\python.exe agent.py     # v0.4 五轮自测
+.\.venv\Scripts\python.exe main.py      # v0.3 流式对话（/reset、/usage、exit）
+.\.venv\Scripts\python.exe -m streamlit run ui.py   # v0.5 网页界面，开 http://localhost:8501
+```
+
+PyCharm 注意：本机 `.venv` 是 Python 3.13 建的，PyCharm 2022.2.1 选不到 3.13 解释器。
+现有解法是 PyCharm Community 2025.2.6.1 已绑定 `.venv\Scripts\python.exe`。
+
+## v0.4 要真正看懂的三个点
+
+1. **两副面孔**：模型这一轮要么给 `content`，要么给 `tool_calls`。
+   `tool_calls[].function.arguments` 是 **JSON 字符串**，必须 `json.loads`；空串要给 `{}` 兜底。
+
+2. **回填是三条消息，顺序不能错**：
+   assistant（带 tool_calls，原样放回）→ 每个调用一条 `role="tool"` + 对应 `tool_call_id` → 再请求一次。
+   少了第一步或 id 对不上，接口直接 400。
+
+3. **`**args` 是解包**：`TOOL_MAP[name](**args)` 等价于 `get_spot_detail(name="武侯祠")`。
+   dict 的键必须和函数形参名一字不差，否则 `TypeError`。
+
+## 已知局限（下次面试可主动说）
+
+- 没有长期记忆：名字、人数这类稳定事实会随窗口滑出，正确解法是单独存 profile，每轮拼到 system 前。
+- 裁剪只解决「最近在聊什么」，不解决「这个人是谁」；摘要压缩是另一条路。
+- 工具越多，模型选错的概率越高；description 写得含糊，它就会调错工具或填错参数。
+- RAG 变成工具后，prompt 层的硬约束变软，还有幻觉空间。
+
+## 路线图
+
+| 版本 | 加什么 | 学到的工程概念 |
+|---|---|---|
+| v0.1 | 聊天导游 | SDK 调用、流式、messages 结构、密钥管理 |
+| v0.2 | 对话记忆 | 滑动窗口 / 摘要压缩、token 预算 |
+| v0.3 | RAG 景点库 | 文档切分、Embedding、Chroma 检索、距离阈值 |
+| v0.4 | function calling 四工具 | 工具定义、参数校验、工具调用循环、编排分层 |
+| v0.5 | Streamlit 演示 | session_state、脚本重跑模型、前后端串起来 | ✅ 已完成 |
+| v0.6 | 长期记忆 profile | 短期窗口 vs 持久事实、profile 拼进 system | |
