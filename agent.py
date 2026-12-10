@@ -7,6 +7,7 @@ from config import MODEL, get_client
 from rag import MAX_DISTANCE, search
 from tools import get_spot_detail, list_spots, estimate_budget
 from user_profile import load, build_system, remember
+from summarizer import load_summary, save_summary, summarize
 client = get_client()      # 模块级，只建一次
 
 TOOLS = [
@@ -123,17 +124,25 @@ TOOL_MAP = {
     "search_spots":search_spots,
     "remember": remember,
 }
-def trim(messages:list[dict],keep_rounds: int = 3) ->None:
-    user_index=[i for i,m in enumerate(messages) if m["role"]=="user"]
+def trim(messages: list[dict], keep_rounds: int = 3) -> list[dict]:
+    user_index = [i for i, m in enumerate(messages) if m["role"] == "user"]
     if len(user_index) <= keep_rounds:
-        return
-    start=user_index[-keep_rounds]
+        return []
+    start = user_index[-keep_rounds]
+    dropped = messages[1:start]
+    del messages[1:start]
+    return dropped
     del messages[1:start]
 
 def run(user_input: str, messages: list[dict]) -> str:
     messages.append({"role": "user", "content": user_input})      # 1. 用户这句话进历史
-    trim(messages)
-    messages[0]["content"] = build_system(SYSTEM_PROMPT, load())
+    dropped = trim(messages)  # 1. 收到被删的部分
+    if dropped:  # 2. 有东西被删才摘要
+        old = load_summary()
+        save_summary(summarize(dropped, old))  # 3. 合并后落盘
+
+    messages[0]["content"] = build_system(SYSTEM_PROMPT, load(), load_summary())  # 4. 拼进 system
+
     resp = client.chat.completions.create(                        # 2. 第一次请求，带上工具清单
         model=MODEL,                                              #    别写 stream=True
         messages=messages,

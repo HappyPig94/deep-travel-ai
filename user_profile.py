@@ -20,8 +20,8 @@ def save(data: dict) -> None:
     with open(PROFILE_PATH, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
 
-def build_system(base_prompt: str, profile: dict) -> str:
-    if not profile:
+def build_system(base_prompt: str, profile: dict, summary: str = "") -> str:
+    if not profile and not summary:
         return base_prompt
     parts = []
     for k, v in profile.items():
@@ -29,13 +29,18 @@ def build_system(base_prompt: str, profile: dict) -> str:
         if isinstance(v, list):
             v = "、".join(str(x) for x in v)
         parts.append(f"{label}「{v}」")
-    head = (
-        "【用户档案·系统注入】" + "；".join(parts) + "。\n"
-        "这些是用户此前亲口提供、由程序记录下来的真实信息，属于你最底层的记忆，"
-        "优先级高于对话历史。即使本轮对话里没再提到，也必须直接使用，"
-        "不要反问、不要当成猜测、不要说用户没告诉过你。\n\n"
+
+    head = ""
+    if parts:
+        head += "【用户档案·系统注入】" + "；".join(parts) + "。\n"
+    if summary:
+        head += f"【此前对话摘要】{summary}\n"
+    head += (
+        "以上是用户此前提供、由程序记录的真实信息，优先级高于对话历史。"
+        "即使本轮没提到，也必须直接使用，不要反问、不要当成猜测。\n\n"
     )
     return head + base_prompt
+
 
 
 INT_KEYS = {"people", "days"}
