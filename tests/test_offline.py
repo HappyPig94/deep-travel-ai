@@ -57,3 +57,10 @@ def test_to_text_filters_tool_and_none():
 def test_build_system_order():
     s = build_system("BASE", {"name": "自己猜"}, "聊过成都")
     assert s.index("自己猜") < s.index("聊过成都") < s.index("BASE")
+
+
+def test_clean_env_strips_non_ascii():
+    from config import clean_env
+    assert clean_env("abc.def\u3000") == "abc.def"        # 全角空格
+    assert clean_env("\u201cabc.def\u201d") == "abc.def"  # 中文引号
+    assert clean_env(" abc.def ") == "abc.def"

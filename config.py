@@ -14,9 +14,21 @@ from openai import OpenAI
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
-API_KEY = os.getenv("API_KEY", "").strip()
-BASE_URL = os.getenv("BASE_URL", "https://open.bigmodel.cn/api/paas/v4").strip()
-MODEL = os.getenv("MODEL", "glm-5.3-flashx").strip()
+def clean_env(value: str) -> str:
+    """只保留可见 ASCII 字符。
+
+    为什么要这一步：HTTP 头（Authorization）只能是 ASCII，
+    从网页、微信、Word 里粘密钥时很容易带进中文引号「“”」、全角空格、零宽字符，
+    结果 SDK 在编码请求头时抛 UnicodeEncodeError，报错位置离真正原因十万八千里。
+    宁可在入口处清洗掉，也不要在发请求时才炸。
+    """
+    kept = "".join(ch for ch in value if 32 <= ord(ch) < 127)
+    return kept.strip()
+
+
+API_KEY = clean_env(os.getenv("API_KEY", ""))
+BASE_URL = clean_env(os.getenv("BASE_URL", "https://open.bigmodel.cn/api/paas/v4"))
+MODEL = clean_env(os.getenv("MODEL", "glm-5.3-flashx"))
 
 
 def get_client() -> OpenAI:
