@@ -43,6 +43,9 @@ def list_spots(city: str | None = None, type: str | None = None) -> list[str]:
     return result                                   # 筛不到返回空列表，空列表不算错误
 
 
+SPLIT = {'住宿': 0.45, '餐饮': 0.30, '门票交通': 0.25}   # 分项比例，三项之和必须等于 1.0
+
+
 def estimate_budget(days: int, people: int, level: str) -> dict:
     """估算总花费：总价 = 天数 × 人数 × 每日人均。参数非法时返回 {"error": ...}。"""
     if days <= 0 or people <= 0:                    # 校验必须在最前面，写在 return 后面就是死代码
@@ -53,8 +56,20 @@ def estimate_budget(days: int, people: int, level: str) -> dict:
 
     daily = PRICE_PER_DAY[level]                    # 查表拿每日人均，不需要推导式
     total = days * people * daily                   # 算总价：模型只负责转述，不负责算
+
+    detail = {}
+    for k, p in SPLIT.items():
+        if k == "门票交通":                          # 最后一项吸收四舍五入误差，保证三项之和 = 总价
+            detail[k] = total - sum(detail.values())
+        else:
+            detail[k] = round(days * people * daily * p)
+
+    low, high = round(total * 0.9), round(total * 1.1)   # ±10% 当区间，估算本来就该有浮动
+
     return {                                        # 返回结构化结果，键名固定
         "总价": total,
+        "总价区间": f"{low}~{high}",
+        "分项": detail,                              # 模型只有拿到分项，才拆得出来
         "每日人均": daily,
         "档位": level,
         "天数": days,
@@ -71,3 +86,5 @@ if __name__ == "__main__":                          # 自测块：只有直接�
     print(estimate_budget(3, 2, "常规"))            # 正常：3 天 2 人常规 = 2280
     print(estimate_budget(0, 2, "常规"))            # 边界：返回 error
     print(estimate_budget(3, 2, "奢华"))            # 非法档位：返回 error
+
+

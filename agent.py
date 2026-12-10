@@ -1,6 +1,8 @@
 """v0.4 第二步：把 tools.py 的三个函数交给模型，让它自己决定调哪个。"""
 
 import json
+import os
+from turtledemo.penrose import start
 
 from persona import SYSTEM_PROMPT
 from config import MODEL, get_client
@@ -8,9 +10,26 @@ from rag import MAX_DISTANCE, search
 from tools import get_spot_detail, list_spots, estimate_budget
 from user_profile import load, build_system, remember
 from summarizer import load_summary, save_summary, summarize
-client = get_client()      # 模块级，只建一次
+client = get_client()    # 模块级，只建一次
+STATS = {"calls": 0, "prompt": 0, "completion": 0, "total": 0}
+
+
+def count_usage(resp) -> None:
+    """把一次请求的 token 记进账本。usage 可能为空，要兜住。"""
+    u = getattr(resp, "usage", None)
+    if not u:
+        return
+    STATS["calls"] += 1
+    STATS["prompt"] += u.prompt_tokens or 0
+    STATS["completion"] += u.completion_tokens or 0
+    STATS["total"] += u.total_tokens or 0
+
+# v0.9 消融开关：改环境变量即可对比，不动代码
+KEEP_ROUNDS = int(os.getenv("KEEP_ROUNDS", "3"))
+USE_SUMMARY = os.getenv("USE_SUMMARY", "1") != "0"
 
 TOOLS = [
+
     {
         "type": "function",
         "function": {
@@ -52,7 +71,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "estimate_budget",
-            "description": "按天数、人数和消费档位估算旅行总花费（单位：元）。用户问要花多少钱、预算够不够时调用。",
+            "description": "按天数、人数和消费档位估算旅行花费（单位：元）。用户问要花多少钱、预算够不够时调用。返回总价、总价区间（±10%）和住宿/餐饮/门票交通三项分项，分项之和等于总价。回答时必须给出总价区间，并把三项分项分别列出。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -124,7 +143,7 @@ TOOL_MAP = {
     "search_spots":search_spots,
     "remember": remember,
 }
-def trim(messages: list[dict], keep_rounds: int = 3) -> list[dict]:
+def trim(messages: list[dict], keep_rounds: int = KEEP_ROUNDS) -> list[dict]:
     user_index = [i for i, m in enumerate(messages) if m["role"] == "user"]
     if len(user_index) <= keep_rounds:
         return []
@@ -132,22 +151,22 @@ def trim(messages: list[dict], keep_rounds: int = 3) -> list[dict]:
     dropped = messages[1:start]
     del messages[1:start]
     return dropped
-    del messages[1:start]
 
 def run(user_input: str, messages: list[dict]) -> str:
     messages.append({"role": "user", "content": user_input})      # 1. 用户这句话进历史
     dropped = trim(messages)  # 1. 收到被删的部分
-    if dropped:  # 2. 有东西被删才摘要
+    if dropped and USE_SUMMARY:  # 2. 有东西被删、且没关摘要才摘要
         old = load_summary()
         save_summary(summarize(dropped, old))  # 3. 合并后落盘
 
-    messages[0]["content"] = build_system(SYSTEM_PROMPT, load(), load_summary())  # 4. 拼进 system
+    messages[0]["content"] = build_system(SYSTEM_PROMPT, load(), load_summary() if USE_SUMMARY else "")  # 4. 拼进 system
 
     resp = client.chat.completions.create(                        # 2. 第一次请求，带上工具清单
         model=MODEL,                                              #    别写 stream=True
         messages=messages,
         tools=TOOLS,
     )
+    count_usage(resp)
     msg = resp.choices[0].message                                 # 3. 取出这一轮的回复对象
 
     if not msg.tool_calls:                                        # 4. 没要工具：它已经在直接回答
@@ -170,6 +189,7 @@ def run(user_input: str, messages: list[dict]) -> str:
         model=MODEL,
         messages=messages,
     )
+    count_usage(resp)
     final = resp2.choices[0].message.content                      # 8. 这次一定没有 tool_calls，直接是文本
     messages.append({"role": "assistant", "content": final})
     return final
@@ -190,5 +210,8 @@ if __name__ == "__main__":
         print(f"\n>>> 第{i}轮: {q}")
         print(run(q, history))
         print(f"--- 历史条数: {len(history)}")     # 期望 3 → 7 → 11 → 13 → 11，触顶后回落
+
+
+
 
 
