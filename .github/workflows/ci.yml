@@ -19,5 +19,10 @@ jobs:
       - name: 安装依赖
         run: pip install -r requirements.txt pytest
 
+      - name: 导入检查（抓 IDE 自动补全塞进来的坏 import）
+        env:
+          API_KEY: dummy-key-for-import
+        run: python -c "import agent, rag, tools, summarizer, user_profile, context, scoring, evaluate, ui"
+
       - name: 跑离线测试（不联网、不打模型）
         run: python -m pytest -q

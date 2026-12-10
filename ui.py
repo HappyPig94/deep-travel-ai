@@ -7,8 +7,17 @@
 """
 
 import os
+import sys
 
 import streamlit as st
+
+# 云端容器的 stdout 编码不一定是 UTF-8，print 中文会抛 UnicodeEncodeError。
+# 这里强制改掉，比在每个 print 外面套 try 干净。
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
 
 # 部署到 Streamlit Cloud 时密钥配在 Secrets（TOML），本地跑则用 .env。
 # 必须在 import config 之前塞进环境变量——config 是 import 那一刻读的。

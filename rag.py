@@ -8,12 +8,10 @@
 
 import json
 from pathlib import Path
-from venv import create
 
 import chromadb
 from chromadb import Documents, EmbeddingFunction, Embeddings
-from httpx2 import query
-from openai import OpenAI, embeddings
+from openai import OpenAI
 
 from config import API_KEY, BASE_URL
 MAX_DISTANCE = 1.25
