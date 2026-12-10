@@ -181,7 +181,7 @@ def run(user_input: str, messages: list[dict]) -> str:
         model=MODEL,
         messages=messages,
     )
-    count_usage(resp)
+    count_usage(resp2)
     final = resp2.choices[0].message.content                      # 8. 这次一定没有 tool_calls，直接是文本
     messages.append({"role": "assistant", "content": final})
     return final
