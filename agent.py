@@ -10,6 +10,7 @@ from rag import MAX_DISTANCE, search
 from tools import get_spot_detail, list_spots, estimate_budget
 from user_profile import load, build_system, remember
 from summarizer import load_summary, save_summary, summarize
+from context import trim
 client = get_client()    # 模块级，只建一次
 STATS = {"calls": 0, "prompt": 0, "completion": 0, "total": 0}
 
@@ -143,18 +144,10 @@ TOOL_MAP = {
     "search_spots":search_spots,
     "remember": remember,
 }
-def trim(messages: list[dict], keep_rounds: int = KEEP_ROUNDS) -> list[dict]:
-    user_index = [i for i, m in enumerate(messages) if m["role"] == "user"]
-    if len(user_index) <= keep_rounds:
-        return []
-    start = user_index[-keep_rounds]
-    dropped = messages[1:start]
-    del messages[1:start]
-    return dropped
 
 def run(user_input: str, messages: list[dict]) -> str:
     messages.append({"role": "user", "content": user_input})      # 1. 用户这句话进历史
-    dropped = trim(messages)  # 1. 收到被删的部分
+    dropped = trim(messages, KEEP_ROUNDS)  # 1. 收到被删的部分
     if dropped and USE_SUMMARY:  # 2. 有东西被删、且没关摘要才摘要
         old = load_summary()
         save_summary(summarize(dropped, old))  # 3. 合并后落盘

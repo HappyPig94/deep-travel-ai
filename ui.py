@@ -6,7 +6,19 @@
 3. 不要在调 run() 前手动 append 用户消息，run() 内部已经 append 了。
 """
 
+import os
+
 import streamlit as st
+
+# 部署到 Streamlit Cloud 时密钥配在 Secrets（TOML），本地跑则用 .env。
+# 必须在 import config 之前塞进环境变量——config 是 import 那一刻读的。
+try:
+    for _k in ("API_KEY", "BASE_URL", "MODEL"):
+        if _k in st.secrets and not os.getenv(_k):
+            os.environ[_k] = str(st.secrets[_k])
+except Exception:
+    pass          # 本地没有 secrets.toml，忽略
+
 from summarizer import load_summary
 from persona import SYSTEM_PROMPT
 from agent import run

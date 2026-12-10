@@ -5,7 +5,6 @@ from pathlib import Path
 from config import MODEL, get_client
 
 SUMMARY_PATH = Path(__file__).parent / "data" / "summary.txt"
-_client = get_client()
 
 PROMPT = """你在压缩一段旅行咨询的对话记录，供后续参考。
 
@@ -39,7 +38,7 @@ def summarize(dropped: list[dict], old: str = "") -> str:
     dialogue = to_text(dropped)
     if not dialogue:
         return old
-    resp = _client.chat.completions.create(
+    resp = get_client().chat.completions.create(
         model=MODEL,
         messages=[{"role": "user", "content": PROMPT.format(old=old or "（无）", dialogue=dialogue)}],
         temperature=0.2,
