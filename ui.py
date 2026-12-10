@@ -7,7 +7,7 @@
 """
 
 import streamlit as st
-
+from summarizer import load_summary
 from persona import SYSTEM_PROMPT
 from agent import run
 
@@ -28,10 +28,10 @@ for m in st.session_state.history:
     with st.chat_message(m["role"]):
         st.write(m["content"])
 
-# 2.5 空对话时给一句开场白（不进历史，纯展示）
+# 2.5 开场白占一个固定槽位（st.empty 让 DOM 位置恒定，否则 React 报 insertBefore）
+hint = st.empty()
 if len(st.session_state.history) == 1:
-    with st.chat_message("assistant"):
-        st.write("你好，我是深度游 AI。告诉我城市、人数、天数，我来排路线、查景点、算预算。")
+    hint.markdown("👋 你好，我是深度游 AI。告诉我城市、人数、天数，我来排路线、查景点、算预算。")
 
 # 3. 收输入
 prompt = st.chat_input("比如：南昌，两个人，两天，想吃辣")
@@ -41,14 +41,16 @@ if prompt:
         st.write(prompt)
 
     with st.spinner("想一想…"):
-        final = run(prompt, st.session_state.history)
+        run(prompt, st.session_state.history)   # 结果已经进 history，不用接返回值
 
-    with st.chat_message("assistant"):
-        st.write(final)
+    # 算完立刻重跑：每轮都纯粹按 history 从头画，元素结构永远一致
+    st.rerun()
 
 # 4. 侧边栏调试：看历史条数，验证 +4 规律
 with st.sidebar:
     st.write(f"历史条数：{len(st.session_state.history)}")
+    st.write(f"摘要：{load_summary() or '（空）'}")
+
     if st.button("清空对话"):
         st.session_state.history = [{"role": "system", "content": SYSTEM_PROMPT}]
         st.rerun()
