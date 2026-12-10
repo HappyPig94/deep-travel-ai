@@ -2,7 +2,6 @@
 
 import json
 import os
-from turtledemo.penrose import start
 
 from persona import SYSTEM_PROMPT
 from config import MODEL, get_client
