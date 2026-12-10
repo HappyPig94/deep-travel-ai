@@ -28,9 +28,7 @@ try:
 except Exception:
     pass          # 本地没有 secrets.toml，忽略
 
-from summarizer import load_summary
 from persona import SYSTEM_PROMPT
-from agent import run
 
 st.set_page_config(page_title="深度游 AI", page_icon="🧭")
 st.title("深度游 AI")
@@ -61,6 +59,8 @@ if prompt:
     with st.chat_message("user"):
         st.write(prompt)
 
+    from agent import run            # 懒加载：避免启动时就把 agent→rag→chromadb 整条链拉起来
+
     with st.spinner("想一想…"):
         run(prompt, st.session_state.history)   # 结果已经进 history，不用接返回值
 
@@ -69,6 +69,7 @@ if prompt:
 
 # 4. 侧边栏调试：看历史条数，验证 +4 规律
 with st.sidebar:
+    from summarizer import load_summary
     st.write(f"历史条数：{len(st.session_state.history)}")
     st.write(f"摘要：{load_summary() or '（空）'}")
 
