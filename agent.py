@@ -144,14 +144,22 @@ TOOL_MAP = {
     "remember": remember,
 }
 
-def run(user_input: str, messages: list[dict]) -> str:
+def run(user_input: str, messages: list[dict], session_id: str | None = None) -> str:
+    """跑一轮问答。
+
+    session_id 是 v1.1 加的：服务模式下由接口传进来，
+    用来给每个用户分开存 profile / summary，避免串号。
+    命令行和 ui.py 不传，走原来的全局文件，行为不变。
+    """
     messages.append({"role": "user", "content": user_input})      # 1. 用户这句话进历史
     dropped = trim(messages, KEEP_ROUNDS)  # 1. 收到被删的部分
     if dropped and USE_SUMMARY:  # 2. 有东西被删、且没关摘要才摘要
-        old = load_summary()
-        save_summary(summarize(dropped, old))  # 3. 合并后落盘
+        old = load_summary(session_id)
+        save_summary(summarize(dropped, old), session_id)  # 3. 合并后落盘
 
-    messages[0]["content"] = build_system(SYSTEM_PROMPT, load(), load_summary() if USE_SUMMARY else "")  # 4. 拼进 system
+    messages[0]["content"] = build_system(
+        SYSTEM_PROMPT, load(session_id), load_summary(session_id) if USE_SUMMARY else ""
+    )  # 4. 拼进 system
 
     resp = client.chat.completions.create(                        # 2. 第一次请求，带上工具清单
         model=MODEL,                                              #    别写 stream=True
@@ -170,7 +178,11 @@ def run(user_input: str, messages: list[dict]) -> str:
     for tc in msg.tool_calls:                                     # 6. 可能一次要调好几个，逐个处理
         name = tc.function.name                                   # 6.1 函数名，字符串
         args = json.loads(tc.function.arguments or "{}")           # 6.2 参数字符串转 dict，空串兜 {}
-        result = TOOL_MAP[name](**args)                            # 6.3 查表拿真函数，** 把 dict 拆成关键字参数
+        # remember 要绑定 session_id：模型只给 key/value，不知道"这是谁的历史"
+        if name == "remember" and session_id:
+            result = remember(session_id=session_id, **args)
+        else:
+            result = TOOL_MAP[name](**args)                        # 6.3 查表拿真函数，** 把 dict 拆成关键字参数
         messages.append({                                          # 6.4 结果回填，role 必须是 tool
             "role": "tool",
             "tool_call_id": tc.id,                                 #      和这次调用配对，写错直接 400

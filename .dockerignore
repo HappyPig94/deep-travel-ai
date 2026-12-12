@@ -1,0 +1,29 @@
+# .dockerignore = 打包时的"黑名单"
+# COPY . . 会把整个文件夹塞进镜像，有了这个文件就能剔掉没用的东西。
+# 作用跟 .gitignore 一模一样，只是面向 Docker。
+
+# 虚拟环境：宿主机自己的 Python，容器里会重新装，绝不能进去（几百 MB）
+.venv/
+
+# 缓存和编译产物
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Git 历史，镜像里不需要
+.git/
+.gitignore
+
+# 密钥：绝对不能进镜像！镜像一旦推出去，密钥就跟着出去了
+.env
+
+# 运行时会自动重建的数据，不需要打进镜像
+data/summary.txt
+data/profile.json
+data/eval_report.json
+
+# 本地调试和文档
+.vscode/
+_*.log
+*.bak
+*.lnk

@@ -11,3 +11,6 @@ data/chroma/
 面试题库.md
 data/profile.json
 data/summary.txt
+data/profiles/
+data/summaries/
+.vscode/

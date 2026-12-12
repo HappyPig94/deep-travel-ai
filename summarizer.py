@@ -1,10 +1,23 @@
-"""v0.8 摘要记忆：把滑出窗口的对话压成一段话，每轮拼回 system。"""
+"""v0.8 摘要记忆：把滑出窗口的对话压成一段话，每轮拼回 system。
 
+v1.1：摘要也按会话分开存。服务模式下是 data/summaries/<session_id>.txt，
+命令行模式（不传 session_id）仍用原来的 data/summary.txt。
+"""
+
+import re
 from pathlib import Path
 
 from config import MODEL, get_client
 
 SUMMARY_PATH = Path(__file__).parent / "data" / "summary.txt"
+SUMMARY_DIR = Path(__file__).parent / "data" / "summaries"
+
+
+def _summary_path(session_id: str | None = None) -> Path:
+    if not session_id:
+        return SUMMARY_PATH
+    cleaned = re.sub(r"[^A-Za-z0-9_-]", "_", session_id) or "default"
+    return SUMMARY_DIR / f"{cleaned}.txt"
 
 PROMPT = """你在压缩一段旅行咨询的对话记录，供后续参考。
 
@@ -46,13 +59,14 @@ def summarize(dropped: list[dict], old: str = "") -> str:
     return resp.choices[0].message.content.strip()
 
 
-def load_summary() -> str:
+def load_summary(session_id: str | None = None) -> str:
     try:
-        return SUMMARY_PATH.read_text(encoding="utf-8").strip()
+        return _summary_path(session_id).read_text(encoding="utf-8").strip()
     except FileNotFoundError:
         return ""
 
 
-def save_summary(text: str) -> None:
-    SUMMARY_PATH.parent.mkdir(parents=True, exist_ok=True)
-    SUMMARY_PATH.write_text(text, encoding="utf-8")
+def save_summary(text: str, session_id: str | None = None) -> None:
+    path = _summary_path(session_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")

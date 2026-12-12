@@ -7,7 +7,46 @@
 
 > 免费实例闲置会休眠，第一次打开等十几秒；它连的是我自己的模型额度，请轻点用。
 
-## 当前进度：v1.0 工程化
+## 当前进度：v1.1 服务化
+
+**v1.1 已完成**：同一个大脑，换一副能上线的骨架——FastAPI 对外开 HTTP，Docker 打包环境，Redis 接管多用户记忆。三个关键词连起来是一件事：**让别人能用、让数据能活、让用户互不串号**。
+
+- `api.py`：`POST /chat`、`GET /health`、`DELETE /session/{id}`、`/docs`；Pydantic 校验入参，`/health` 里真探一次 Redis（`{"ok":true,"redis":true}`）
+- `Dockerfile`：`python:3.13-slim`，先拷 `requirements.txt` 再拷代码（改代码不重装依赖，重建 5 分半 → 0.3 秒）；`CMD uvicorn --host 0.0.0.0 --port 8000`
+- `.dockerignore`：`.venv` / `__pycache__` / `.git` / `.env` / 运行时数据全部排除
+- Redis：`history:{session_id}` 存对话历史，`HISTORY_TTL = 7 天`
+- 三个数据卷：`travel-redis-data`（Redis 持久化）、`travel-profiles`（按人分的档案文件）
+
+```bash
+docker network create travel-net
+
+docker run -d --name redis-travel --network travel-net -p 6379:6379 \
+  -v travel-redis-data:/data redis:7-alpine redis-server --appendonly yes
+
+docker build -t deep-travel-ai:1.1 .
+
+docker run -d --name deep-travel --network travel-net -p 8001:8000 \
+  -v travel-profiles:/app/data/profiles \
+  -e REDIS_URL=redis://redis-travel:6379/0 --env-file .env deep-travel-ai:1.1
+```
+
+打开 `http://127.0.0.1:8001/docs` 就能直接调接口。
+
+**三个发现（面试可讲）**
+
+1. **「记得」不等于「写进档案」**。重启容器后 u1 还能答出「老王、两个人、南昌、两天」，我先以为档案生效了；一 `ls /app/data/profiles` 发现**目录根本不存在**——模型那次压根没调 `remember`，是 Redis 里的历史对话在扛。**排查记忆问题必须先分清哪一层在生效，别拿现象当结论。**
+2. **串号的本体是全局变量，不是并发**。`SESSIONS = {}`、`data/profile.json`、`data/summary.txt` 三处都是"人人共用一份"，A 的话会被 B 读到。程序从不崩，但这是数据越权。改法是给每份状态都带上主人的 key：Redis key 加前缀、档案文件按 `session_id` 分文件、摘要同理。
+3. **容器可写层不是存储**。档案写出来落在容器里，`docker rm` 就没了，`docker restart` 反而还在（只是进程重启）。挂上 `-v travel-profiles:/app/data/profiles` 之后才算真存住。**判据是"删掉容器还在不在"，不是"读得到读不到"。**
+
+**这一版踩的三个坑**
+
+1. **Docker Desktop 引擎起不来，报 `creating vhdx ... The filename, directory name, or volume label syntax is incorrect`**。清 `%LOCALAPPDATA%\Docker\wsl`、重置 `settings-store.json`、查 LxSS 注册表、重装发行版全无效，最后在报错弹窗点 `Reset to factory defaults` 一下就好了。**官方 Reset 比手工清配置快，而且它是唯一知道全部配置项在哪的人。**
+2. **在云主机上装 Docker 成功了，跑容器失败**：`unshare: operation not permitted`。那台机器本身是个受限容器，没有 `CAP_SYS_ADMIN`，**能 `apt install` 不等于能 `docker run`**。
+3. **Docker Hub 直连 21 秒超时**。在 `~/.docker/daemon.json` 配镜像加速器、`docker desktop restart` 之后，`python:3.13-slim` 11 秒拉完。**镜像拉不动先查网络出口，别怀疑 Docker 坏了。**
+
+**设计取舍**：现在单机单容器，横向扩展还没做（多副本时 `SESSIONS` 这种进程内状态必须彻底清零）；档案仍是文件而非 Redis hash，好处是能直接 `cat` 看，坏处是没法做多副本共享。上线真跑之前，这两处得换。
+
+## 上一版：v1.0 工程化
 
 **v1.0 已完成**：让这个项目能被机器守、被别人用。11 个离线测试跑完只要 1.6 秒，每次 push 由 GitHub Actions 自动跑一遍。
 
